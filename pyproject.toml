@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "langhost"
+version = "0.2.0"
+description = "Stealth-first internal network mapper and asset inventory CLI for Kali Linux on Raspberry Pi."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+authors = [
+    {name = "langhost contributors"}
+]
+keywords = ["network", "recon", "fingerprint", "iot", "nmap", "rustscan", "scapy", "kali", "raspberry-pi"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: System :: Networking :: Monitoring",
+    "Topic :: Security",
+]
+dependencies = [
+    "scapy>=2.5.0",
+    "python-nmap>=0.7.1",
+    "rich>=13.7.0",
+    "click>=8.1.7",
+    "mac-vendor-lookup>=0.1.12",
+    "netifaces>=0.11.0",
+    "zeroconf>=0.131.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+    "ruff>=0.1.6",
+    "black>=23.10",
+    "mypy>=1.5",
+]
+
+[project.scripts]
+langhost = "langhost.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/devberodc/langhost"
+Issues = "https://github.com/devberodc/langhost/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+langhost = ["py.typed"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.black]
+line-length = 100
+target-version = ["py39"]
+
+[tool.mypy]
+python_version = "3.9"
+strict = false
+ignore_missing_imports = true
+files = ["src/langhost"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"

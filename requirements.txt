@@ -1,0 +1,7 @@
+scapy>=2.5.0
+python-nmap>=0.7.1
+rich>=13.7.0
+click>=8.1.7
+mac-vendor-lookup>=0.1.12
+netifaces>=0.11.0
+zeroconf>=0.131.0
