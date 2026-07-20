@@ -20,8 +20,26 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Detect the REAL user (the one who ran sudo), not root.
+# This is critical: pipx installs to the user's ~/.local, and we need to
+# symlink the CORRECT path so `sudo langhost` finds it.
+# ---------------------------------------------------------------------------
+REAL_USER="${SUDO_USER:-$USER}"
+REAL_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+if [[ -z "$REAL_HOME" || "$REAL_HOME" == "/root" ]]; then
+    # Fallback: try common locations
+    for h in /home/*; do
+        if [[ -d "$h/.local/bin" ]]; then
+            REAL_HOME="$h"
+            REAL_USER=$(basename "$h")
+            break
+        fi
+    done
+fi
+info "Running as root, real user: $REAL_USER (home: $REAL_HOME)"
+
+# ---------------------------------------------------------------------------
 # Detect broken third-party apt sources that make `apt-get update` fail.
-# We do NOT remove them; we just report and continue with whatever works.
 # ---------------------------------------------------------------------------
 info "Scanning apt sources for broken third-party repositories..."
 BROKEN_SOURCES=()
@@ -50,8 +68,7 @@ if ! apt-get update -o Acquire::AllowInsecureRepositories=true 2>&1 | tee /tmp/l
 fi
 
 # ---------------------------------------------------------------------------
-# Install system packages. We retry once with --fix-missing in case some
-# index entries were skipped due to the 404 repos.
+# Install system packages.
 # ---------------------------------------------------------------------------
 info "Installing system dependencies (nmap, libpcap-dev, avahi, python, curl, unzip)..."
 PKGS=(nmap libpcap-dev avahi-utils python3-pip python3-venv curl unzip)
@@ -111,17 +128,93 @@ else
         good "pipx installed via apt"
     elif python3 -m pip install --user --quiet pipx 2>/dev/null; then
         good "pipx installed via pip"
-        export PATH="$HOME/.local/bin:$PATH"
     else
-        warn "pipx install failed — you can install langhost with 'pip install .' instead."
-    fi
-    if command -v pipx >/dev/null 2>&1; then
-        pipx ensurepath >/dev/null 2>&1 || true
+        warn "pipx install failed — will try pip install . as fallback."
     fi
 fi
 
 # ---------------------------------------------------------------------------
-# Final verification + clear summary so the user knows exactly what's ready.
+# Install langhost itself (pipx preferred, pip fallback)
+# We install as the REAL USER so the venv lives in the right home directory.
+# ---------------------------------------------------------------------------
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+info "Project directory: $PROJECT_DIR"
+
+LANGHOST_INSTALLED=false
+
+if command -v pipx >/dev/null 2>&1; then
+    info "Installing langhost via pipx (as user $REAL_USER)..."
+    # Run pipx as the real user so the venv goes to THEIR home, not /root
+    if su - "$REAL_USER" -c "pipx install --force '$PROJECT_DIR'" 2>&1; then
+        good "langhost installed via pipx for user $REAL_USER"
+        LANGHOST_INSTALLED=true
+    else
+        warn "pipx install failed, trying pip fallback..."
+    fi
+fi
+
+if [[ "$LANGHOST_INSTALLED" == "false" ]]; then
+    info "Installing langhost via pip (system-wide)..."
+    if pip install --break-system-packages "$PROJECT_DIR" 2>&1; then
+        good "langhost installed system-wide via pip"
+        LANGHOST_INSTALLED=true
+    else
+        # Older pip without --break-system-packages
+        if pip install "$PROJECT_DIR" 2>&1; then
+            good "langhost installed system-wide via pip"
+            LANGHOST_INSTALLED=true
+        else
+            err "Failed to install langhost. Try manually:"
+            err "  pipx install .   (as your user, not sudo)"
+            err "  sudo ln -sf \$HOME/.local/bin/langhost /usr/local/bin/langhost"
+        fi
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# Create sudo-friendly symlink so `sudo langhost` always works.
+# pipx puts the binary in REAL_HOME/.local/bin which sudo's secure_path
+# does NOT include. We symlink it to /usr/local/bin which IS on secure_path.
+# ---------------------------------------------------------------------------
+info "Ensuring 'sudo langhost' works..."
+LANGHOST_BIN=""
+
+# Try multiple locations to find the actual binary
+for candidate in \
+    "$REAL_HOME/.local/bin/langhost" \
+    "/usr/local/bin/langhost" \
+    "/usr/bin/langhost"; do
+    if [[ -f "$candidate" ]]; then
+        LANGHOST_BIN="$candidate"
+        break
+    fi
+done
+
+if [[ -n "$LANGHOST_BIN" ]]; then
+    # Create symlink only if the binary isn't already in /usr/local/bin
+    if [[ "$LANGHOST_BIN" != "/usr/local/bin/langhost" ]]; then
+        ln -sf "$LANGHOST_BIN" /usr/local/bin/langhost
+        good "symlinked: $LANGHOST_BIN -> /usr/local/bin/langhost"
+    else
+        good "langhost already at /usr/local/bin/langhost"
+    fi
+    # Verify it actually runs
+    if /usr/local/bin/langhost --version >/dev/null 2>&1; then
+        good "VERIFIED: /usr/local/bin/langhost runs correctly!"
+        good "You can now run:  sudo langhost"
+    else
+        warn "Binary found at $LANGHOST_BIN but it failed to execute."
+        warn "This might be a Python path issue. Try running directly:"
+        echo "    $LANGHOST_BIN --version"
+    fi
+else
+    warn "langhost binary not found. Check if the install above succeeded."
+    warn "Manual fix if pipx was used:"
+    echo "    sudo ln -sf $REAL_HOME/.local/bin/langhost /usr/local/bin/langhost"
+fi
+
+# ---------------------------------------------------------------------------
+# Final verification + clear summary
 # ---------------------------------------------------------------------------
 check_tool() {
     local name="$1"
@@ -147,6 +240,15 @@ check_tool python3
 check_tool pipx
 check_lib libpcap-dev
 
+# Check langhost specifically
+if /usr/local/bin/langhost --version >/dev/null 2>&1; then
+    OK+=("langhost ($(/usr/local/bin/langhost --version 2>&1))")
+elif [[ -n "$LANGHOST_BIN" ]] && "$LANGHOST_BIN" --version >/dev/null 2>&1; then
+    OK+=("langhost ($LANGHOST_BIN)")
+else
+    MISSING+=("langhost")
+fi
+
 echo
 info "==================== langhost install summary ===================="
 if (( ${#OK[@]} > 0 )); then
@@ -157,49 +259,22 @@ if (( ${#MISSING[@]} > 0 )); then
 fi
 echo "=================================================================="
 
-if command -v pipx >/dev/null 2>&1; then
+if /usr/local/bin/langhost --version >/dev/null 2>&1; then
     echo
-    info "Next steps — install the langhost CLI:"
-    if [[ -f "$(pwd)/pyproject.toml" ]]; then
-        echo "    pipx install --force '$(pwd)'"
-    else
-        echo "    pipx install git+https://github.com/berodcdev/langhost.git"
-    fi
-    echo
-    info "Making langhost available to sudo (symlink to /usr/local/bin)..."
-    # pipx installs to ~/.local/bin which sudo's secure_path doesn't include.
-    # We resolve the actual binary target and symlink it system-wide so
-    # `sudo langhost` works out of the box.
-    LANGHOST_BIN=$(command -v langhost 2>/dev/null || true)
-    if [[ -z "$LANGHOST_BIN" ]]; then
-        # Try the pipx default location directly
-        LANGHOST_BIN="$HOME/.local/bin/langhost"
-    fi
-    if [[ -f "$LANGHOST_BIN" ]]; then
-        ln -sf "$LANGHOST_BIN" /usr/local/bin/langhost
-        good "symlinked $LANGHOST_BIN -> /usr/local/bin/langhost"
-        good "you can now run: sudo langhost"
-    else
-        warn "langhost binary not found at $LANGHOST_BIN"
-        warn "After 'pipx install .', run:"
-        echo "    sudo ln -sf \"\$HOME/.local/bin/langhost\" /usr/local/bin/langhost"
-        echo "    sudo langhost"
-    fi
-    echo
-    info "Run the scan:"
+    good "Everything ready! Run:"
     echo "    sudo langhost          # full recon (needs root for ARP)"
     echo "    langhost --demo        # synthetic demo (no root, no network)"
 else
     echo
-    warn "pipx is not available. Install langhost with pip instead:"
-    echo "    sudo python3 -m pip install ."
+    warn "langhost isn't ready yet. If pipx was used, try:"
+    echo "    sudo ln -sf $REAL_HOME/.local/bin/langhost /usr/local/bin/langhost"
     echo "    sudo langhost"
 fi
 
 if [[ -f /tmp/langhost-apt-update.log ]]; then
     echo
-    warn "apt-get update log saved to /tmp/langhost-apt-update.log"
-    warn "If the broken third-party repos keep causing trouble, disable them with:"
+    warn "apt-get update log: /tmp/langhost-apt-update.log"
+    warn "To disable the broken cloudflared repo:"
     echo "    sudo mv /etc/apt/sources.list.d/cloudflared.list /etc/apt/sources.list.d/cloudflared.list.disabled"
     echo "    sudo apt-get update"
 fi
