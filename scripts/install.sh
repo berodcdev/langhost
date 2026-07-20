@@ -165,7 +165,29 @@ if command -v pipx >/dev/null 2>&1; then
     else
         echo "    pipx install git+https://github.com/berodcdev/langhost.git"
     fi
-    echo "    sudo langhost          # run a scan"
+    echo
+    info "Making langhost available to sudo (symlink to /usr/local/bin)..."
+    # pipx installs to ~/.local/bin which sudo's secure_path doesn't include.
+    # We resolve the actual binary target and symlink it system-wide so
+    # `sudo langhost` works out of the box.
+    LANGHOST_BIN=$(command -v langhost 2>/dev/null || true)
+    if [[ -z "$LANGHOST_BIN" ]]; then
+        # Try the pipx default location directly
+        LANGHOST_BIN="$HOME/.local/bin/langhost"
+    fi
+    if [[ -f "$LANGHOST_BIN" ]]; then
+        ln -sf "$LANGHOST_BIN" /usr/local/bin/langhost
+        good "symlinked $LANGHOST_BIN -> /usr/local/bin/langhost"
+        good "you can now run: sudo langhost"
+    else
+        warn "langhost binary not found at $LANGHOST_BIN"
+        warn "After 'pipx install .', run:"
+        echo "    sudo ln -sf \"\$HOME/.local/bin/langhost\" /usr/local/bin/langhost"
+        echo "    sudo langhost"
+    fi
+    echo
+    info "Run the scan:"
+    echo "    sudo langhost          # full recon (needs root for ARP)"
     echo "    langhost --demo        # synthetic demo (no root, no network)"
 else
     echo
