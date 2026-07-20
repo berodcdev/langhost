@@ -14,16 +14,14 @@
 
 ---
 
-<!-- Replace this placeholder once you record the actual GIF with asciinema/terminalizer. -->
 <p align="center">
-  <img alt="langhost demo" src="docs/demo.gif" width="90%">
+  <img alt="langhost demo" src="assets/demo.gif" width="90%">
 </p>
 
-> **Tip:** Record your own GIF in 3 commands:
+> **Tip:** The GIF above was recorded with [VHS](https://github.com/charmbracelet/vhs)
+> using `langhost --demo` (synthetic data, no real network). Reproduce with:
 > ```bash
-> pipx install .
-> asciinema rec langhost-demo.cast -c "langhost --demo"
-> agg langhost-demo.cast docs/demo.gif   # or: terminalizer render ...
+> vhs assets/demo.tape
 > ```
 
 ## What it does
